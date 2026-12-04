@@ -107,7 +107,7 @@ set ZLIB=zlib-1.3.1
 set PCRE2=pcre2-10.45
 set EXPAT=expat-2.7.1
 if /i "%BUILD_OPENSSL3%" == "TRUE" (
-  set OPENSSL=openssl-3.3.3
+  set OPENSSL=openssl-3.5.0
 ) else (
   set OPENSSL=openssl-1.1.1w
 )
@@ -235,7 +235,7 @@ if !STATUS! == 0 (
   ) else (
     set OPENSSL_BUILD_TYPE=--debug
   )
-  set OPENSSL_CONFIGURE_OPTS=--prefix=%PREFIX% --libdir=lib --openssldir=%PREFIX%\conf --with-zlib-include=%PREFIX%\include shared zlib-dynamic enable-camellia no-idea no-mdc2 %OPENSSL_BUILD_TYPE%
+  set OPENSSL_CONFIGURE_OPTS=--prefix=%PREFIX% --libdir=lib --openssldir=%PREFIX%\conf --with-zlib-include=%PREFIX%\include shared zlib-dynamic enable-camellia no-idea no-mdc2 no-tests %OPENSSL_BUILD_TYPE%
 
   perl Configure !OS_COMPILER! !OPENSSL_CONFIGURE_OPTS! & call :get_status
   if !STATUS! == 0 (
@@ -250,7 +250,7 @@ if !STATUS! == 0 (
       nmake clean 2>nul
       nmake & call :get_status
       if !STATUS! == 0 (
-        nmake install & call :get_status
+        nmake install_sw & call :get_status
         if not !STATUS! == 0 (
           echo nmake install for %OPENSSL% failed with status !STATUS!
           exit /b !STATUS!

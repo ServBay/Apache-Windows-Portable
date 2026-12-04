@@ -144,7 +144,17 @@ jobs:
           New-Item -ItemType Directory -Force -Path $extractDir
           $downloadPath = Join-Path $env:RUNNER_TEMP $archiveName
           echo "Downloading $url to $downloadPath"
-          Invoke-WebRequest -Uri $url -OutFile $downloadPath
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $downloadPath
+          } catch {
+            if ($url -like 'https://dlcdn.apache.org/httpd/*') {
+              $fallback = $url -replace '^https://dlcdn\.apache\.org/httpd/', 'https://archive.apache.org/dist/httpd/'
+              echo "dlcdn returned error, falling back to $fallback"
+              Invoke-WebRequest -Uri $fallback -OutFile $downloadPath
+            } else {
+              throw
+            }
+          }
           echo "Extracting $downloadPath to $extractDir"
           if ($archiveName -like '*.tar.xz') {
             xz -dc $downloadPath | tar -xf - -C $extractDir --strip-components=1
@@ -159,7 +169,7 @@ jobs:
           "zlib-1.3.1"          = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
           "pcre2-10.45"         = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.gz"
           "expat-2.7.1"         = "https://github.com/libexpat/libexpat/releases/download/R_2_7_1/expat-2.7.1.tar.gz"
-          "openssl-3.3.3"       = "https://www.openssl.org/source/openssl-3.3.3.tar.gz"
+          "openssl-3.5.0"       = "https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz"
           "libxml2-2.14.1"      = "https://github.com/GNOME/libxml2/archive/refs/tags/v2.14.1.tar.gz"
           "jansson-2.14.1"      = "https://github.com/akheron/jansson/releases/download/v2.14.1/jansson-2.14.1.tar.gz"
           "brotli-1.1.0"        = "https://github.com/google/brotli/archive/refs/tags/v1.1.0.tar.gz"
