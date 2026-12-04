@@ -87,6 +87,19 @@ class ApacheWindowsBuildContractTests(unittest.TestCase):
         self.assertIn("/dependents", verifier)
         self.assertIn("Missing packaged runtime dependencies", verifier)
 
+    def test_workflow_and_script_support_arm64(self):
+        workflow = (
+            ROOT / ".github" / "workflows" / "build-apache-windows.yml"
+        ).read_text(encoding="utf-8")
+        script = (ROOT / "build_all.bat").read_text(encoding="utf-8")
+
+        self.assertIn("windows-11-arm", workflow)
+        self.assertIn("Microsoft.VisualStudio.Component.VC.Tools.ARM64", workflow)
+        self.assertIn("0xAA64", workflow)
+        self.assertIn("VC-WIN64-ARM", script)
+        self.assertIn("/DYNAMICBASE", script)
+        self.assertIn("!defined(_M_ARM64)", script)
+
     @staticmethod
     def _find_assignment(script, variable):
         match = re.search(

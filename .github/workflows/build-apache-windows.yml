@@ -1,4 +1,4 @@
-name: Build Apache HTTPd for Windows x64
+name: Build Apache HTTPd for Windows
 
 on:
   workflow_dispatch:
@@ -7,6 +7,14 @@ on:
         description: 'Apache version tag to build (e.g., 2.4.63). The workflow will checkout tag apache-<version>.'
         required: true
         type: string
+      arch:
+        description: 'Target Windows architecture (x64 or arm64)'
+        required: false
+        default: 'x64'
+        type: choice
+        options:
+          - x64
+          - arm64
       is_debug:
         description: 'Pause for 6 hours before build'
         default: false
@@ -20,7 +28,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    env:
+      TARGET_ARCH: ${{ inputs.arch || 'x64' }}
 
     steps:
     - name: Checkout repository
@@ -193,12 +203,15 @@ jobs:
       id: set_vcvars
       shell: powershell
       run: |
+        $arch = if ($env:TARGET_ARCH) { $env:TARGET_ARCH } else { "x64" }
+        $vcvarsScript = if ($arch -eq "arm64") { "vcvarsall.bat" } else { "vcvars64.bat" }
+        $vcComponent = if ($arch -eq "arm64") { "Microsoft.VisualStudio.Component.VC.Tools.ARM64" } else { "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" }
         $vcvarsPath = ""
         if ($env:VCINSTALLDIR) {
-          $potentialPath = Join-Path $env:VCINSTALLDIR "Auxiliary\Build\vcvars64.bat"
+          $potentialPath = Join-Path $env:VCINSTALLDIR "Auxiliary\Build\$vcvarsScript"
           if (Test-Path $potentialPath) {
             $vcvarsPath = $potentialPath
-            echo "Found vcvarsall.bat via VCINSTALLDIR: $vcvarsPath"
+            echo "Found $vcvarsScript via VCINSTALLDIR: $vcvarsPath"
           }
         }
 
@@ -207,38 +220,38 @@ jobs:
         if (-not $vcvarsPath) {
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (Test-Path $vswhere) {
-            $vsInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $vsInstall = & $vswhere -latest -products * -requires $vcComponent -property installationPath
             if ($vsInstall) {
-              $potentialPath = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
+              $potentialPath = Join-Path $vsInstall "VC\Auxiliary\Build\$vcvarsScript"
               if (Test-Path $potentialPath) {
                 $vcvarsPath = $potentialPath
-                echo "Found vcvarsall.bat via vswhere: $vcvarsPath"
+                echo "Found $vcvarsScript via vswhere: $vcvarsPath"
               }
             }
           }
         }
 
         if (-not $vcvarsPath) {
-          $potentialPath = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          $potentialPath = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\$vcvarsScript"
           if (Test-Path $potentialPath) {
             $vcvarsPath = $potentialPath
-            echo "Found vcvarsall.bat via default VS 2022 Enterprise path: $vcvarsPath"
+            echo "Found $vcvarsScript via default VS 2022 Enterprise path: $vcvarsPath"
           }
         }
 
         if (-not $vcvarsPath) {
-            $potentialPath = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+            $potentialPath = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\$vcvarsScript"
             if (Test-Path $potentialPath) {
                 $vcvarsPath = $potentialPath
-                echo "Found vcvarsall.bat via default VS 2022 Community path: $vcvarsPath"
+                echo "Found $vcvarsScript via default VS 2022 Community path: $vcvarsPath"
             }
         }
 
         if (-not $vcvarsPath) {
-          $potentialPath = "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          $potentialPath = "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\$vcvarsScript"
            if (Test-Path $potentialPath) {
             $vcvarsPath = $potentialPath
-            echo "Found vcvarsall.bat via (x86) VS 2022 Enterprise path: $vcvarsPath"
+            echo "Found $vcvarsScript via (x86) VS 2022 Enterprise path: $vcvarsPath"
           }
         }
 
@@ -246,7 +259,8 @@ jobs:
           echo "Setting VCVARSALL environment variable."
           echo "VCVARSALL=$vcvarsPath" >> $env:GITHUB_ENV
         } else {
-          echo "ERROR: Could not locate vcvars64.bat. Build might fail."
+          echo "ERROR: Could not locate $vcvarsScript. Build might fail."
+          exit 1
         }
 
     - name: Pause for Debugging
@@ -258,19 +272,41 @@ jobs:
 
     - name: Run Build Script
       env:
+        PLATFORM: ${{ env.TARGET_ARCH }}
         BUILD_BASE_ENV: ${{ github.workspace }}\build
         PREFIX_ENV: C:\ServBay\packages\apache
         APACHE_VERSION: ${{ github.event.inputs.apache_version }}
       run: |
+        echo "PLATFORM is set to: %PLATFORM%"
         echo "VCVARSALL is set to: %VCVARSALL%"
         echo "Starting build_all.bat..."
         call build_all.bat
       shell: cmd
 
+    - name: Verify PE Architecture
+      shell: pwsh
+      run: |
+        $expected = if ($env:TARGET_ARCH -eq 'arm64') { 0xAA64 } else { 0x8664 }
+        $bad = @()
+        $files = Get-ChildItem -Path "C:\ServBay\packages\apache" -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.so' }
+        foreach ($f in $files) {
+          $bytes = [System.IO.File]::ReadAllBytes($f.FullName)
+          $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne $expected) {
+            $bad += "$($f.FullName): 0x$($machine.ToString('X4'))"
+          }
+        }
+        if ($bad.Count -gt 0) {
+          Write-Error "Unexpected PE architecture (expected 0x$($expected.ToString('X4'))):`n$($bad -join "`n")"
+          exit 1
+        }
+        Write-Host "Verified $($files.Count) PE files match 0x$($expected.ToString('X4')) ($($env:TARGET_ARCH))."
+
     - name: Create ZIP package
       shell: pwsh
       run: |
-        $zipFileName = "apache-${{ github.event.inputs.apache_version }}-win-x64.zip"
+        $zipFileName = "apache-${{ github.event.inputs.apache_version }}-win-${{ env.TARGET_ARCH }}.zip"
         Compress-Archive -Path C:\ServBay\packages\apache\* -DestinationPath ${{ env.GITHUB_WORKSPACE }}/$zipFileName
         echo "ZIP_FILE_NAME=$zipFileName" >> $env:GITHUB_ENV
         echo "ZIP_FILE_PATH=${{ env.GITHUB_WORKSPACE }}/$zipFileName" >> $env:GITHUB_ENV
@@ -278,10 +314,10 @@ jobs:
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: apache-${{ github.event.inputs.apache_version }}-win-x64
-        name: Apache HTTPd ${{ github.event.inputs.apache_version }} for Windows x64
+        tag_name: apache-${{ github.event.inputs.apache_version }}-win-${{ env.TARGET_ARCH }}
+        name: Apache HTTPd ${{ github.event.inputs.apache_version }} for Windows ${{ env.TARGET_ARCH }}
         body: |
-          Compiled Apache HTTPd ${{ github.event.inputs.apache_version }} for Windows x64 Portable.
+          Compiled Apache HTTPd ${{ github.event.inputs.apache_version }} for Windows ${{ env.TARGET_ARCH }} Portable.
         files: ${{ env.ZIP_FILE_PATH }}
         fail_on_unmatched_files: true
       env:

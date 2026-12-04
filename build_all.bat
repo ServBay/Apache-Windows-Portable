@@ -83,10 +83,11 @@ set SERVBAY_CMAKE_FIND_OPTS=-DCMAKE_PREFIX_PATH=%PREFIX% -DCMAKE_IGNORE_PREFIX_P
 rem --- End GitHub Actions Integration ---
 
 
-rem Set required build platform to x86 or x64.
+rem Set required build platform to x86, x64, or arm64.
 rem Defaulting to x64 for GitHub Actions typical use case
-rem set PLATFORM=x86
-set PLATFORM=x64
+if not defined PLATFORM (
+  set PLATFORM=x64
+)
 
 rem Set required build type to Release or Debug.
 rem Defaulting to Release
@@ -137,13 +138,15 @@ rem Check if VCVARSALL is set by the environment (e.g., GitHub Actions)
 if not defined VCVARSALL (
   echo WARN: VCVARSALL environment variable not set. Trying default path...
   rem Attempt to find a default VS 2022 path if not set
-  if "%PLATFORM%"=="x64" (
+  if /i "%PLATFORM%"=="arm64" (
+      set "VCVARSALL=C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat"
+  ) else if /i "%PLATFORM%"=="x64" (
       set "VCVARSALL=C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
   ) else (
       set "VCVARSALL=C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars32.bat"
   )
   if not exist "%VCVARSALL%" (
-       set "VCVARSALL=C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars%PLATFORM%.bat"
+       set "VCVARSALL=C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat"
   )
 )
 
@@ -219,7 +222,9 @@ call :check_package_source %OPENSSL%
 if !STATUS! == 0 (
   echo. & echo Building %OPENSSL%
 
-  if /i "%PLATFORM%" == "x64" (
+  if /i "%PLATFORM%" == "arm64" (
+    set OS_COMPILER=VC-WIN64-ARM
+  ) else if /i "%PLATFORM%" == "x64" (
     set OS_COMPILER=VC-WIN64A
   ) else (
     set OS_COMPILER=VC-WIN32
@@ -347,8 +352,14 @@ rem APR-ICONV
 rem Note APR-ICONV makefiles rebuild APR since the above CMake puts the build files elsewhere.
 
 rem Check for package and switch to source folder.
+rem Skip apr-iconv on arm64 (upstream .mak files only define Win32/x64 targets).
 rem
-call :check_package_source %APR-ICONV%
+if /i "%PLATFORM%" == "arm64" (
+  echo Skipping %APR-ICONV% on arm64
+  set STATUS=1
+) else (
+  call :check_package_source %APR-ICONV%
+)
 
 if !STATUS! == 0 (
   echo. & echo Building %APR-ICONV%
@@ -599,6 +610,13 @@ if !STATUS! == 0 (
       s~^([\h]+^)(int is_proxyreq = 0;\n^)(\n[\h]+ctx^)~${1}${2}${1}int prefix_added = 0;\n${3}~smg; ^
       s~^([\h]+^)(newuri = apr_pstrcat[^^;]+;^)\n([\h]+\}^)~${1}${2}\n${1}prefix_added = 1;\n${3}~smg; ^
       ^" modules\mappers\mod_rewrite.c
+  )
+
+  rem ARM64 fixes: OpenSSL VC-WIN64-ARM omits applink.c, and MSVC ARM64 linker
+  rem rejects 32-bit /base:@BaseAddr.ref addresses below 4GB (LNK1355).
+  if /i "%PLATFORM%" == "arm64" (
+    perl -pi.bak -e "s~#include <openssl/applink\.c>~#if !defined(_M_ARM64)\n#include <openssl/applink.c>\n#endif~" support\ab.c
+    perl -pi.bak -e "s~/base:\@[^\s\x22\)]+~/DYNAMICBASE~g" CMakeLists.txt
   )
 
   set HTTPD_CMAKE_OPTS=-DCMAKE_INSTALL_PREFIX=%PREFIX% -DCMAKE_BUILD_TYPE=%BUILD_TYPE% -DENABLE_MODULES=i -DINSTALL_PDB=%INSTALL_PDB% -DINSTALL_MANUAL=OFF -DOPENSSL_ROOT_DIR=%PREFIX% -DZLIB_ROOT=%PREFIX% -DZLIB_INCLUDE_DIR=%PREFIX%/include -DZLIB_LIBRARY=%PREFIX%/lib/zlib.lib -DLIBXML2_INCLUDE_DIR=%PREFIX%/include/libxml2 -DLIBXML2_LIBRARY=%PREFIX%/lib/libxml2.lib -DDEFAULT_PIDLOG="../../logs/httpd.pid" -DDEFAULT_SCOREBOARD="../../logs/apache_runtime_status" -DDEFAULT_ERRORLOG="../../logs/apache/error.log" -DAP_TYPES_CONFIG_FILE="../../etc/apache/mime.types" -DSERVER_CONFIG_FILE="../../etc/apache/httpd.conf"
