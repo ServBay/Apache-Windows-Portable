@@ -612,6 +612,10 @@ if !STATUS! == 0 (
       ^" modules\mappers\mod_rewrite.c
   )
 
+  rem Quote macro_mod_enable_val so CMake 4.x Find* loop variables (e.g. `i`)
+  rem do not get dereferenced inside GET_MOD_ENABLE_RANK under CMP0054.
+  perl -pi.bak -e "s~IF\(\$\{macro_mod_enable_val\} STREQUAL~IF(\x22\$\{macro_mod_enable_val\}\x22 STREQUAL~g" CMakeLists.txt
+
   rem ARM64 fixes: OpenSSL VC-WIN64-ARM omits applink.c, and MSVC ARM64 linker
   rem rejects 32-bit /base:@BaseAddr.ref addresses below 4GB (LNK1355).
   if /i "%PLATFORM%" == "arm64" (
