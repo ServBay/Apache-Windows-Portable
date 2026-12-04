@@ -616,10 +616,12 @@ if !STATUS! == 0 (
   rem do not get dereferenced inside GET_MOD_ENABLE_RANK under CMP0054.
   perl -pi.bak -e "s~IF\(\$\{macro_mod_enable_val\} STREQUAL~IF(\x22\$\{macro_mod_enable_val\}\x22 STREQUAL~g" CMakeLists.txt
 
-  rem ARM64 fixes: OpenSSL VC-WIN64-ARM omits applink.c, and MSVC ARM64 linker
-  rem rejects 32-bit /base:@BaseAddr.ref addresses below 4GB (LNK1355).
+  rem ARM64 fixes: OpenSSL VC-WIN64-ARM omits applink.c (avoid '!' under
+  rem ENABLEDELAYEDEXPANSION by using #ifndef), and MSVC ARM64 linker rejects
+  rem 32-bit /base:@BaseAddr.ref addresses below 4GB (LNK1355).
   if /i "%PLATFORM%" == "arm64" (
-    perl -pi.bak -e "s~#include <openssl/applink\.c>~#if !defined(_M_ARM64)\n#include <openssl/applink.c>\n#endif~" support\ab.c
+    perl -pi.bak -e "s~#include <openssl/applink\.c>~#ifndef _M_ARM64\n#include <openssl/applink.c>\n#endif~" support\ab.c
+    findstr /C:"_M_ARM64" support\ab.c >nul || (echo ERROR: Failed to patch support\ab.c for ARM64 && exit /b 1)
     perl -pi.bak -e "s~/base:\@[^\s\x22\)]+~/DYNAMICBASE~g" CMakeLists.txt
   )
 
