@@ -650,6 +650,9 @@ call :check_package_source %MOD_FCGID%
 
 if !STATUS! == 0 (
   rem Package provides both NMake makefile and experimental CMake. We use the latter.
+  if /i "%PLATFORM%" == "arm64" (
+    perl -pi.bak -e "s~/base:0x[0-9A-Fa-f]+~/DYNAMICBASE~g" modules\fcgid\CMakeLists.txt
+  )
 
   set MOD_FCGID_CMAKE_OPTS=-DCMAKE_INSTALL_PREFIX=%PREFIX% -DCMAKE_BUILD_TYPE=%BUILD_TYPE% -DINSTALL_PDB=NO
   call :build_package %MOD_FCGID% "!MOD_FCGID_CMAKE_OPTS!" modules\fcgid & if not !STATUS! == 0 exit /b !STATUS!
